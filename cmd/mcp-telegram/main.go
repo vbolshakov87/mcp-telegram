@@ -187,6 +187,13 @@ func runServe() {
 		os.Exit(1)
 	}
 
+	for _, rule := range cfg.ACL.Chats {
+		if rule.UsesMutableMatch() && rule.Grants(config.PermSend) {
+			logger.Warn("ACL rule grants 'send' by username or phone, which can pass to another person; use user:ID, chat:ID or channel:ID instead", "match", rule.Match)
+		}
+	}
+	warnLooseSessionDir(logger, cfg.Telegram.SessionPath)
+
 	limiter := ratelimit.New(cfg.Limits.Rate)
 
 	client := tgclient.New(cfg.Telegram, limiter)
@@ -237,6 +244,19 @@ func findFlag(name string, args []string) string {
 		}
 	}
 	return ""
+}
+
+// warnLooseSessionDir warns when other local users can enter the directory
+// holding the session file, which is a full-account credential.
+func warnLooseSessionDir(logger *slog.Logger, sessionPath string) {
+	dir := filepath.Dir(sessionPath)
+	info, err := os.Stat(dir)
+	if err != nil {
+		return
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		logger.Warn("session directory is accessible to other users; run: chmod 700 "+dir, "mode", info.Mode().Perm().String())
+	}
 }
 
 func setupLogging(cfg config.LoggingConfig) *slog.Logger {

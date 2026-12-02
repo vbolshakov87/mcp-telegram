@@ -46,8 +46,8 @@ func TestHandleForward_FromResolveError(t *testing.T) {
 	if !result.IsError {
 		t.Fatal("expected error")
 	}
-	if text := resultText(result); !strings.Contains(text, "cannot resolve from_chat") {
-		t.Errorf("error = %q, want 'cannot resolve from_chat'", text)
+	if text := resultText(result); !strings.Contains(text, "from_chat") {
+		t.Errorf("error = %q, want 'from_chat'", text)
 	}
 }
 
@@ -82,8 +82,8 @@ func TestHandleForward_ToResolveError(t *testing.T) {
 	if !result.IsError {
 		t.Fatal("expected error")
 	}
-	if text := resultText(result); !strings.Contains(text, "cannot resolve to_chat") {
-		t.Errorf("error = %q, want 'cannot resolve to_chat'", text)
+	if text := resultText(result); !strings.Contains(text, "to_chat") {
+		t.Errorf("error = %q, want 'to_chat'", text)
 	}
 }
 

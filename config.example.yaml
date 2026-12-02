@@ -4,11 +4,11 @@ telegram:
   session_path: ~/.config/mcp-telegram/session.json
 
 acl:
+  # Prefer numeric IDs: a @username or +phone can pass to another person.
+  # Start without `send`; add it per chat only when you need it.
   chats:
-    - match: "@username"
-      permissions: [read, draft, mark_read]
     - match: "user:123456789"
-      permissions: [read]
+      permissions: [read, draft, mark_read]
     - match: "chat:4626931529"
       permissions: [read]
     - match: "channel:2225853048"
@@ -27,6 +27,7 @@ media:
   # allowed_upload_dirs:
   #   - ~/Documents
   #   - ~/Downloads
+  # max_file_size_mb: 20
 
 logging:
   level: info

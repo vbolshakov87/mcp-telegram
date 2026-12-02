@@ -97,27 +97,7 @@ Once connected, you can ask your AI assistant things like:
 
 ### Install
 
-**Homebrew (macOS / Linux):**
-
-```bash
-brew install Prgebish/tap/mcp-telegram
-```
-
-**NPX (no install needed):**
-
-```bash
-npx @prgebish/mcp-telegram serve --config config.yaml
-```
-
-**Pre-built binaries (macOS / Linux / Windows):**
-
-Download from [GitHub Releases](https://github.com/Prgebish/mcp-telegram/releases).
-
-**Go install:**
-
-```bash
-go install github.com/Prgebish/mcp-telegram/cmd/mcp-telegram@latest
-```
+Build from source. There are no pre-built binaries, npm package or Homebrew formula: the binary holds full access to your Telegram account, so build it from code you can read.
 
 **From source:**
 
@@ -254,6 +234,8 @@ Supported match patterns:
 
 Permission types: `read`, `send`, `draft`, `mark_read`.
 
+Prefer numeric IDs (`user:ID`, `chat:ID`, `channel:ID`). A username or phone number can pass to a different person, and the rule then applies to them; the server logs a warning at startup for any `@username` or `+phone` rule that grants `send`. Run `tg_dialogs` once with a temporary rule to find the IDs.
+
 If the same peer matches multiple rules (e.g. via `@username` and `user:ID`), permissions are merged — they never shadow each other.
 
 ### Rate limiting
@@ -272,9 +254,12 @@ media:
   allowed_upload_dirs:
     - ~/Documents
     - ~/Downloads
+  max_file_size_mb: 20
 ```
 
 When configured, `tg_history` will automatically download media files to the specified directory. The `download_to` parameter can override the path, but only to `media.directory` or its subdirectories.
+
+Files larger than `max_file_size_mb` (default 20) are listed but not downloaded, and a file that is already complete on disk is not fetched again.
 
 `allowed_upload_dirs` restricts which directories `tg_send` can read files from. File sending is disabled unless this is configured.
 
@@ -287,10 +272,25 @@ When configured, `tg_history` will automatically download media files to the spe
 - **Session file permissions** — enforced to `0600` (owner-only read/write)
 - **No secret logging** — API hashes, session tokens, and auth keys are never written to logs
 - **No access hash exposure** — internal Telegram access hashes are stripped from all tool output
+- **Uniform access errors** — a chat that is not whitelisted and one that does not exist return the same error, so the tools cannot be used to probe which usernames or phone numbers exist (the real reason is in the server log)
+- **Download limits** — media downloads are capped by `media.max_file_size_mb`; sender-supplied file names never reach the local path beyond a sanitized extension
 - **Rate limiting** — prevents accidental API abuse
 - **Local timezone** — date filters use your system timezone, not UTC
 
 ---
+
+### Prompt injection
+
+Message text is written by other people and is read by the model. Tool output marks it as untrusted, but no marker makes this safe: a message can still try to instruct the model. Limit what a successful injection could do:
+
+- Grant `read` only to chats where you trust everyone who can post; avoid public groups and channels.
+- Grant `send` to as few chats as possible. `read` on one chat plus `send` on another lets `tg_forward` move messages between them.
+- Leave `media.allowed_upload_dirs` unset unless you need to send files, and keep it narrow.
+- The ACL only covers Telegram. Other tools in the same session (web access, shell) are a separate way out for anything the model has read.
+
+### Session file
+
+`session_path` holds a key with full access to your account, stored unencrypted with `0600` permissions. Any process running as your user can read it. Keep it out of synced or backed-up folders, and revoke it under Telegram Settings > Devices if the machine is compromised.
 
 ## License
 

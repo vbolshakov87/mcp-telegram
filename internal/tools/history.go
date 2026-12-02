@@ -43,22 +43,19 @@ func parseDate(s string) (time.Time, error) {
 func registerHistory(server *mcp.Server, deps *Deps) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "tg_history",
-		Description: "Get message history from a whitelisted chat. Supports pagination (offset_id) and date range filtering (since/until).",
+		Description: "Get message history from a whitelisted chat. Supports pagination (offset_id) and date range filtering (since/until)." + untrustedHint,
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    true,
 			DestructiveHint: ptrBool(false),
 		},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, input historyInput) (*mcp.CallToolResult, any, error) {
-		peer, identity, err := deps.Resolver.ResolvePeerForTool(ctx, input.Chat)
-		if err != nil {
-			return toolError(fmt.Sprintf("cannot resolve chat: %v", err)), nil, nil
-		}
-
-		if !deps.ACL.Allowed(identity, config.PermRead) {
-			return toolError(fmt.Sprintf("access denied: %s does not have 'read' permission", input.Chat)), nil, nil
+		peer, denied := resolveAuthorized(ctx, deps, "chat", input.Chat, config.PermRead)
+		if denied != nil {
+			return denied, nil, nil
 		}
 
 		// Parse date filters.
+		var err error
 		var sinceTime, untilTime time.Time
 		if input.Since != "" {
 			sinceTime, err = parseDate(input.Since)
@@ -107,8 +104,9 @@ func registerHistory(server *mcp.Server, deps *Deps) {
 				return toolError(fmt.Sprintf("download_to must be under media.directory (%s)", deps.Media.Directory)), nil, nil
 			}
 			mediaCfg = config.MediaConfig{
-				Download:  []string{"photo", "document", "video", "voice", "audio"},
-				Directory: dir,
+				Download:      []string{"photo", "document", "video", "voice", "audio"},
+				Directory:     dir,
+				MaxFileSizeMB: deps.Media.MaxFileSizeMB,
 			}
 		}
 		if len(mediaCfg.Download) > 0 && mediaCfg.Directory != "" {
@@ -177,7 +175,7 @@ func registerHistory(server *mcp.Server, deps *Deps) {
 			}, nil, nil
 		}
 
-		result := strings.Join(lines, "\n")
+		result := untrustedNotice + strings.Join(lines, "\n")
 		if count == limit && lastID > 0 {
 			result += fmt.Sprintf("\n\n[Use offset_id=%d to load older messages]", lastID)
 		}
@@ -222,6 +220,10 @@ func formatMedia(ctx context.Context, deps *Deps, dl *downloader.Downloader, msg
 		}
 		mediaType := classifyDocument(doc)
 		if deps.Media.ShouldDownload(mediaType) {
+			if max := deps.Media.MaxFileSizeBytes(); doc.Size > max {
+				label = fmt.Sprintf("[%s: not downloaded, %d MB exceeds media.max_file_size_mb]", mediaType, doc.Size>>20)
+				break
+			}
 			if path, err := downloadDocument(ctx, deps, dl, doc, peerIDPrefix(dialogPeer), msg.ID); err == nil {
 				label = fmt.Sprintf("[%s: %s]", mediaType, path)
 				break
@@ -286,39 +288,36 @@ func downloadPhoto(ctx context.Context, deps *Deps, dl *downloader.Downloader, m
 	}
 
 	// Pick the largest size.
-	var bestSize tg.PhotoSizeClass
+	var sizeType string
 	var bestPixels int
+	var byteSize int64
 	for _, size := range photo.Sizes {
 		switch s := size.(type) {
 		case *tg.PhotoSize:
-			px := s.W * s.H
-			if px > bestPixels {
-				bestPixels = px
-				bestSize = size
+			if px := s.W * s.H; px > bestPixels {
+				bestPixels, sizeType, byteSize = px, s.Type, int64(s.Size)
 			}
 		case *tg.PhotoSizeProgressive:
-			px := s.W * s.H
-			if px > bestPixels {
-				bestPixels = px
-				bestSize = size
+			if px := s.W * s.H; px > bestPixels {
+				bestPixels, sizeType, byteSize = px, s.Type, 0
+				for _, n := range s.Sizes {
+					byteSize = max(byteSize, int64(n))
+				}
 			}
 		}
 	}
-	if bestSize == nil {
+	if sizeType == "" {
 		return "", fmt.Errorf("no suitable photo size")
 	}
-
-	// Determine size type string.
-	var sizeType string
-	switch s := bestSize.(type) {
-	case *tg.PhotoSize:
-		sizeType = s.Type
-	case *tg.PhotoSizeProgressive:
-		sizeType = s.Type
+	if byteSize > deps.Media.MaxFileSizeBytes() {
+		return "", fmt.Errorf("photo exceeds media.max_file_size_mb")
 	}
 
 	filename := fmt.Sprintf("%s_%d.jpg", chatPrefix, msgID)
 	path := filepath.Join(deps.Media.Directory, filename)
+	if alreadyDownloaded(path, byteSize) {
+		return path, nil
+	}
 
 	loc := &tg.InputPhotoFileLocation{
 		ID:            photo.ID,
@@ -343,16 +342,23 @@ func downloadPhoto(ctx context.Context, deps *Deps, dl *downloader.Downloader, m
 }
 
 func downloadDocument(ctx context.Context, deps *Deps, dl *downloader.Downloader, doc *tg.Document, chatPrefix string, msgID int) (string, error) {
+	if doc.Size > deps.Media.MaxFileSizeBytes() {
+		return "", fmt.Errorf("document exceeds media.max_file_size_mb")
+	}
+
 	ext := ".bin"
 	for _, attr := range doc.Attributes {
 		if fn, ok := attr.(*tg.DocumentAttributeFilename); ok {
-			ext = filepath.Ext(fn.FileName)
+			ext = safeExt(fn.FileName)
 			break
 		}
 	}
 
 	filename := fmt.Sprintf("%s_%d%s", chatPrefix, msgID, ext)
 	path := filepath.Join(deps.Media.Directory, filename)
+	if alreadyDownloaded(path, doc.Size) {
+		return path, nil
+	}
 
 	loc := &tg.InputDocumentFileLocation{
 		ID:            doc.ID,
@@ -373,6 +379,32 @@ func downloadDocument(ctx context.Context, deps *Deps, dl *downloader.Downloader
 	}
 
 	return path, nil
+}
+
+// safeExt returns the extension of a sender-supplied file name if it is short
+// and alphanumeric, and ".bin" otherwise. The name is attacker-controlled and
+// ends up in a local path and in tool output.
+func safeExt(name string) string {
+	ext := filepath.Ext(name)
+	if len(ext) < 2 || len(ext) > 11 {
+		return ".bin"
+	}
+	for _, r := range ext[1:] {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			return ".bin"
+		}
+	}
+	return ext
+}
+
+// alreadyDownloaded reports whether path holds a complete earlier download,
+// so repeated history/search calls do not fetch the same file again.
+func alreadyDownloaded(path string, size int64) bool {
+	if size <= 0 {
+		return false
+	}
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular() && info.Size() == size
 }
 
 // classifyDocument determines the media type of a document based on its attributes.

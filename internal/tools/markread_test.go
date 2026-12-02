@@ -16,8 +16,11 @@ func TestHandleMarkRead_ResolveError(t *testing.T) {
 	if !result.IsError {
 		t.Fatal("expected error")
 	}
-	if text := resultText(result); !strings.Contains(text, "peer not found") {
-		t.Errorf("error = %q, want 'peer not found'", text)
+	// The resolver's reason must not reach the model: an unresolvable chat
+	// has to look the same as a chat that is not whitelisted.
+	text := resultText(result)
+	if !strings.Contains(text, "access denied") || strings.Contains(text, "peer not found") {
+		t.Errorf("error = %q, want generic 'access denied' without resolver detail", text)
 	}
 }
 
