@@ -1,0 +1,43 @@
+# Read-only config for Vladimir's fork.
+#
+# Copy to ~/.config/mcp-telegram/config.yaml (never commit the real file).
+# Only chats listed under acl.chats are visible. Every rule below is "read"
+# only: no send, no forward, no drafts, no mark_read, no file uploads.
+#
+# How to find a chat's match value:
+#   - a person:        "@username" or "user:<id>"
+#   - a basic group:   "chat:<id>"
+#   - a supergroup:    "channel:<id>"
+# Tip: temporarily add one rule you know works, run tg_dialogs, and the
+# output shows the ids. Remove anything you don't need afterwards.
+
+telegram:
+  app_id: ${TG_APP_ID}
+  api_hash: ${TG_API_HASH}
+  session_path: ~/.config/mcp-telegram/session.json
+
+acl:
+  chats:
+    # Anna (photographer, Patagonia tour organiser)
+    - match: "@ANNA_USERNAME"
+      permissions: [read]
+    # Patagonia tour group chat
+    - match: "channel:PATAGONIA_GROUP_ID"
+      permissions: [read]
+
+limits:
+  max_messages_per_request: 50
+  max_dialogs_per_request: 100
+  rate:
+    requests_per_second: 1.0
+    burst: 2
+
+media:
+  # Downloads and uploads are off on purpose.
+  # download: [photo, document]
+  # directory: ~/telegram-media
+  # allowed_upload_dirs: []
+
+logging:
+  level: info
+  file: ""
