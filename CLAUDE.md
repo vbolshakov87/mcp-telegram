@@ -44,8 +44,8 @@ MCP client → tools handler → Deps.Resolver.ResolvePeerForTool(ref)
 
 - Split into `registerX` (schema + `mcp.ToolAnnotations`) and a testable `handleX(ctx, deps, input) *mcp.CallToolResult`.
 - Resolve and authorize every chat reference with `resolveAuthorized(ctx, deps, field, ref, perm)` before calling the API. It returns one identical error for "cannot resolve" and "not whitelisted" (the real reason goes to `slog`), so tool output can't be used to probe which peers exist; don't put resolver errors in tool output. `tg_forward` requires `read` on the source and `send` on the destination.
-- Output that carries message text starts with `untrustedNotice`, and the tool description ends with `untrustedHint`.
-- Media downloads go through `downloadPhoto`/`downloadDocument`, which enforce `media.max_file_size_mb`, skip files already complete on disk, and build file names only from chat ID, message ID and `safeExt`.
+- Output that carries message text starts with `untrustedNotice`, and the tool description ends with `untrustedHint`. Pass message text through `indentContinuation` and sender names or chat titles through `singleLine`, so sender-supplied line breaks cannot forge an output line. Output that lists only names and titles starts with `untrustedNamesNotice` (see `tg_dialogs`).
+- Media downloads go through `downloadPhoto`/`downloadDocument`, which enforce `media.max_file_size_mb`, skip files already complete on disk, and build file names only from chat ID, message ID and `safeExt`. They write through `streamToFile` (temp file, then rename), never by opening the final path, so a symlink planted under the predictable name is replaced instead of followed.
 - Return user-facing failures via `toolError(...)` (`IsError: true`), not Go errors.
 - Channels/supergroups need channel-specific RPCs; type-switch on `ChannelPeer` (see `markread.go`).
 - Filesystem access must go through `isPathUnder`, which resolves symlinks: `tg_send` may only read from `media.allowed_upload_dirs` (sending files is disabled if it's unset), and `download_to` must stay under `media.directory`.

@@ -122,7 +122,7 @@ func handleSearch(ctx context.Context, deps *Deps, input searchInput) *mcp.CallT
 
 		from := resolveFromName(msg, chatPeer.InputPeer(), entities)
 		ts := time.Unix(int64(msg.Date), 0).In(time.Local).Format("2006-01-02 15:04")
-		text := msg.Message
+		text := indentContinuation(msg.Message)
 		if text == "" {
 			text = formatMedia(ctx, deps, dl, msg, chatPeer.InputPeer())
 		} else if msg.Media != nil {
@@ -130,7 +130,7 @@ func handleSearch(ctx context.Context, deps *Deps, input searchInput) *mcp.CallT
 			text += " " + mediaText
 		}
 
-		lines = append(lines, fmt.Sprintf("[%d] %s (%s): %s", msg.ID, from, ts, text))
+		lines = append(lines, fmt.Sprintf("[%d] %s (%s): %s", msg.ID, singleLine(from), ts, text))
 		lastID = msg.ID
 	}
 

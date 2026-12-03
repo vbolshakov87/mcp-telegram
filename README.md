@@ -281,7 +281,7 @@ Files larger than `max_file_size_mb` (default 20) are listed but not downloaded,
 
 ### Prompt injection
 
-Message text is written by other people and is read by the model. Tool output marks it as untrusted, but no marker makes this safe: a message can still try to instruct the model. Limit what a successful injection could do:
+Message text is written by other people and is read by the model. Tool output marks it as untrusted and indents every line of a message after its first, so a message cannot fake another message or a pagination hint. No marker makes this safe: a message can still try to instruct the model. Limit what a successful injection could do:
 
 - Grant `read` only to chats where you trust everyone who can post; avoid public groups and channels.
 - Grant `send` to as few chats as possible. `read` on one chat plus `send` on another lets `tg_forward` move messages between them.
