@@ -150,7 +150,7 @@ func registerHistory(server *mcp.Server, deps *Deps) {
 
 			from := resolveFromName(msg, elem.Peer, elem.Entities)
 			ts := msgTime.Format("2006-01-02 15:04")
-			text := msg.Message
+			text := indentContinuation(msg.Message)
 			if text == "" {
 				text = formatMedia(ctx, &effectiveDeps, dl, msg, elem.Peer)
 			} else if msg.Media != nil {
@@ -159,7 +159,7 @@ func registerHistory(server *mcp.Server, deps *Deps) {
 				text += " " + mediaText
 			}
 
-			lines = append(lines, fmt.Sprintf("[%d] %s (%s): %s", msg.ID, from, ts, text))
+			lines = append(lines, fmt.Sprintf("[%d] %s (%s): %s", msg.ID, singleLine(from), ts, text))
 			lastID = msg.ID
 			count++
 		}
@@ -326,18 +326,9 @@ func downloadPhoto(ctx context.Context, deps *Deps, dl *downloader.Downloader, m
 		ThumbSize:     sizeType,
 	}
 
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
-	if err != nil {
+	if err := streamToFile(ctx, deps, dl, loc, path); err != nil {
 		return "", err
 	}
-	defer f.Close()
-
-	_, err = dl.Download(deps.API, loc).Stream(ctx, f)
-	if err != nil {
-		os.Remove(path)
-		return "", err
-	}
-
 	return path, nil
 }
 
@@ -366,19 +357,36 @@ func downloadDocument(ctx context.Context, deps *Deps, dl *downloader.Downloader
 		FileReference: doc.FileReference,
 	}
 
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
-	if err != nil {
+	if err := streamToFile(ctx, deps, dl, loc, path); err != nil {
 		return "", err
 	}
-	defer f.Close()
-
-	_, err = dl.Download(deps.API, loc).Stream(ctx, f)
-	if err != nil {
-		os.Remove(path)
-		return "", err
-	}
-
 	return path, nil
+}
+
+// streamToFile downloads loc into a temporary file next to path and renames
+// it into place. The final name is predictable (chat ID, message ID,
+// extension), so opening it directly would follow a symlink planted under
+// that name and overwrite the link's target. Rename replaces the link itself,
+// and a failed download leaves no partial file under the final name.
+func streamToFile(ctx context.Context, deps *Deps, dl *downloader.Downloader, loc tg.InputFileLocationClass, path string) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".download-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+
+	_, err = dl.Download(deps.API, loc).Stream(ctx, tmp)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmpName, path)
+	}
+	if err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 // safeExt returns the extension of a sender-supplied file name if it is short
