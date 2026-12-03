@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -24,7 +25,7 @@ type searchInput struct {
 func registerSearch(server *mcp.Server, deps *Deps) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "tg_search",
-		Description: "Search for messages in a whitelisted chat by text query. Supports pagination (offset_id) and sender filter (from).",
+		Description: "Search for messages in a whitelisted chat by text query. Supports pagination (offset_id) and sender filter (from)." + untrustedHint,
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    true,
 			DestructiveHint: ptrBool(false),
@@ -39,13 +40,15 @@ func handleSearch(ctx context.Context, deps *Deps, input searchInput) *mcp.CallT
 		return toolError("query is required")
 	}
 
-	chatPeer, identity, err := deps.Resolver.ResolvePeerForTool(ctx, input.Chat)
-	if err != nil {
-		return toolError(fmt.Sprintf("cannot resolve chat: %v", err))
+	chatPeer, denied := resolveAuthorized(ctx, deps, "chat", input.Chat, config.PermRead)
+	if denied != nil {
+		return denied
 	}
 
-	if !deps.ACL.Allowed(identity, config.PermRead) {
-		return toolError(fmt.Sprintf("access denied: %s does not have 'read' permission", input.Chat))
+	noResults := &mcp.CallToolResult{
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: fmt.Sprintf("No messages found matching %q.", input.Query)},
+		},
 	}
 
 	limit := input.Limit
@@ -63,9 +66,14 @@ func handleSearch(ctx context.Context, deps *Deps, input searchInput) *mcp.CallT
 
 	// Optional sender filter.
 	if input.From != "" {
+		// The sender is not ACL-checked (members of a whitelisted group need
+		// not be whitelisted themselves), so an unresolvable sender is reported
+		// exactly like a sender with no matching messages. Otherwise this
+		// filter would reveal which usernames and phone numbers exist.
 		fromPeer, _, err := deps.Resolver.ResolvePeerForTool(ctx, input.From)
 		if err != nil {
-			return toolError(fmt.Sprintf("cannot resolve from: %v", err))
+			slog.Warn("peer resolution failed", "field", "from", "ref", input.From, "error", err)
+			return noResults
 		}
 		req.SetFromID(fromPeer.InputPeer())
 	}
@@ -127,14 +135,10 @@ func handleSearch(ctx context.Context, deps *Deps, input searchInput) *mcp.CallT
 	}
 
 	if len(lines) == 0 {
-		return &mcp.CallToolResult{
-			Content: []mcp.Content{
-				&mcp.TextContent{Text: fmt.Sprintf("No messages found matching %q.", input.Query)},
-			},
-		}
+		return noResults
 	}
 
-	out := strings.Join(lines, "\n")
+	out := untrustedNotice + strings.Join(lines, "\n")
 	if len(lines) == limit && lastID > 0 {
 		out += fmt.Sprintf("\n\n[Use offset_id=%d to load more results]", lastID)
 	}

@@ -55,6 +55,35 @@ type MediaConfig struct {
 	Download          []string `yaml:"download"`            // media types to auto-download: photo, document, video, voice, audio
 	Directory         string   `yaml:"directory"`           // where to save downloaded media
 	AllowedUploadDirs []string `yaml:"allowed_upload_dirs"` // directories from which tg_send can read files
+	MaxFileSizeMB     int      `yaml:"max_file_size_mb"`    // largest file to download (default 20)
+}
+
+// DefaultMaxFileSizeMB caps a single media download when the config sets no limit.
+const DefaultMaxFileSizeMB = 20
+
+// MaxFileSizeBytes returns the download size cap in bytes.
+func (m *MediaConfig) MaxFileSizeBytes() int64 {
+	mb := m.MaxFileSizeMB
+	if mb <= 0 {
+		mb = DefaultMaxFileSizeMB
+	}
+	return int64(mb) << 20
+}
+
+// UsesMutableMatch reports whether the rule identifies its chat by username or
+// phone number. Both can pass to a different person, unlike a numeric ID.
+func (r ChatRule) UsesMutableMatch() bool {
+	return strings.HasPrefix(r.Match, "@") || strings.HasPrefix(r.Match, "+")
+}
+
+// Grants reports whether the rule includes the permission.
+func (r ChatRule) Grants(p Permission) bool {
+	for _, have := range r.Permissions {
+		if have == p {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *MediaConfig) ShouldDownload(mediaType string) bool {
@@ -217,6 +246,9 @@ func validate(cfg *Config) error {
 		if !validMediaTypes[mt] {
 			return fmt.Errorf("media.download: unknown media type %q (valid: photo, document, video, voice, audio)", mt)
 		}
+	}
+	if cfg.Media.MaxFileSizeMB < 0 {
+		return fmt.Errorf("media.max_file_size_mb must not be negative")
 	}
 	if len(cfg.Media.Download) > 0 && cfg.Media.Directory == "" {
 		return fmt.Errorf("media.directory is required when media.download is set")

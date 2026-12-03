@@ -49,17 +49,14 @@ func handleSend(ctx context.Context, deps *Deps, input sendInput) *mcp.CallToolR
 		}
 	}
 
-	peer, identity, err := deps.Resolver.ResolvePeerForTool(ctx, input.Chat)
-	if err != nil {
-		return toolError(fmt.Sprintf("cannot resolve chat: %v", err))
-	}
-
-	if !deps.ACL.Allowed(identity, config.PermSend) {
-		return toolError(fmt.Sprintf("access denied: %s does not have 'send' permission", input.Chat))
+	peer, denied := resolveAuthorized(ctx, deps, "chat", input.Chat, config.PermSend)
+	if denied != nil {
+		return denied
 	}
 
 	var replyTo tg.InputReplyToClass
 	var replyToID int
+	var err error
 	if input.ReplyTo != "" {
 		replyToID, err = strconv.Atoi(input.ReplyTo)
 		if err != nil {
