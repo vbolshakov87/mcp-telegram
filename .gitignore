@@ -8,3 +8,5 @@ task_plan.md
 architecture.md
 features.md
 TESTING.md
+.env
+run-mcp.sh
