@@ -13,6 +13,7 @@
 #   ./start.sh --no-build  skip the rebuild
 set -euo pipefail
 cd "$(dirname "$0")"
+self="$(pwd)/$(basename "$0")"
 
 build=1
 desktop=0
@@ -21,7 +22,7 @@ for arg in "$@"; do
 	--desktop) desktop=1 ;;
 	--no-build) build=0 ;;
 	-h | --help)
-		sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+		sed -n '2,13p' "$self" | sed 's/^# \{0,1\}//'
 		exit 0
 		;;
 	*)
@@ -45,7 +46,9 @@ fi
 
 # Stop every running copy, so that no old binary stays connected and only one
 # process at a time uses the Telegram session.
-running() { pgrep -f 'mcp-telegram serve' || true; }
+# The pattern is anchored so that it matches the server binary itself, not any
+# process that merely mentions it (an editor, a tail on a log, a grep).
+running() { pgrep -f '(^|/)mcp-telegram serve( |$)' || true; }
 
 pids=$(running)
 if [ -n "$pids" ]; then
@@ -69,7 +72,9 @@ fi
 # connected to Telegram, or that it failed.
 echo "==> Checking that the server starts"
 log=$(mktemp)
-trap 'rm -f "$log"' EXIT
+check=
+trap '[ -n "$check" ] && kill "$check" 2>/dev/null; rm -f "$log"' EXIT
+trap 'exit 130' INT TERM HUP
 ./run-mcp.sh </dev/null >/dev/null 2>"$log" &
 check=$!
 result=timeout
@@ -78,24 +83,30 @@ for _ in $(seq 1 40); do
 		result=ok
 		break
 	fi
-	if grep -q 'level=ERROR' "$log" || ! kill -0 "$check" 2>/dev/null; then
+	if grep -q 'level=ERROR' "$log"; then
 		result=failed
+		break
+	fi
+	if ! kill -0 "$check" 2>/dev/null; then
+		# With no client attached the server exits once it is up. Look again:
+		# it may have logged success after the check above.
+		result=failed
+		if grep -q 'MCP server starting' "$log"; then result=ok; fi
 		break
 	fi
 	sleep 0.5
 done
-pkill -P "$check" 2>/dev/null || true
+# run-mcp.sh execs the server, so $check is the server itself.
 kill "$check" 2>/dev/null || true
 wait "$check" 2>/dev/null || true
-leftover=$(running)
-if [ -n "$leftover" ]; then
-	# shellcheck disable=SC2086
-	kill $leftover 2>/dev/null || true
-fi
+check=
 
 if [ "$result" != ok ]; then
 	echo "Server did not start ($result). Its output:" >&2
 	cat "$log" >&2
+	if [ ! -s "$log" ]; then
+		echo "(none: if config.yaml sets logging.file or a level above info, look in that log instead)" >&2
+	fi
 	if grep -q 'AUTH_KEY_DUPLICATED' "$log"; then
 		cat >&2 <<-'EOF'
 
@@ -116,7 +127,13 @@ if [ "$desktop" -eq 1 ]; then
 		pgrep -x Claude >/dev/null || break
 		sleep 0.5
 	done
-	open -a Claude
+	if pgrep -x Claude >/dev/null; then
+		echo "    Claude Desktop is still quitting; reopen it yourself." >&2
+		desktop=0
+	elif ! open -a Claude; then
+		echo "    Could not open Claude Desktop." >&2
+		desktop=0
+	fi
 fi
 
 echo
